@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Lichtfeld Studio Camera Controls",
     "author": "Custom",
-    "version": (1, 21, 0),
+    "version": (1, 22, 0),
     "blender": (3, 0, 0),
     "location": "Properties > Object Data (Camera) > Lichtfeld Studio",
     "description": "Integrated Camera panel for Lichtfeld Studio JSON export.",
@@ -31,6 +31,19 @@ def get_matrices(up_axis, p_off, y_off, r_off):
     
     return basis_swap, base_fix @ (rot_p @ rot_y @ rot_r)
 
+# --- UP AXIS UPDATE CALLBACK ---
+
+def update_up_axis(self, context):
+    """Auto-set P/Y/R offsets when up_axis changes."""
+    if self.up_axis == 'PLUS_Y':
+        self.pitch_off = '90'
+        self.yaw_off   = '180'
+        self.roll_off  = '0'
+    else:  # MINUS_Y
+        self.pitch_off = '90'
+        self.yaw_off   = '0'
+        self.roll_off  = '0'
+
 # --- OPERATOR ---
 
 class CAMERA_OT_lichtfeld_export(bpy.types.Operator, ExportHelper):
@@ -45,9 +58,25 @@ class CAMERA_OT_lichtfeld_export(bpy.types.Operator, ExportHelper):
         props = cam.lfs_props
         
         fps = scene.render.fps / scene.render.fps_base
-        frames = range(scene.frame_start, scene.frame_end + 1, props.step)
+        frame_start = scene.frame_start
+        frame_end   = scene.frame_end
+
+        # Build the base frame list from the step range
+        base_frames = list(range(frame_start, frame_end + 1, props.step))
+
+        # When step > 1, inject start+1 and end-1 if not already present
+        extra = set()
+        if props.step > 1:
+            near_start = frame_start + 1
+            near_end   = frame_end - 1
+            if near_start not in base_frames and near_start <= frame_end:
+                extra.add(near_start)
+            if near_end not in base_frames and near_end >= frame_start:
+                extra.add(near_end)
+
+        frames = sorted(set(base_frames) | extra)
+
         keyframes = []
-        
         basis, fix = get_matrices(props.up_axis, props.pitch_off, props.yaw_off, props.roll_off)
         orig_frame = scene.frame_current
         
@@ -64,7 +93,7 @@ class CAMERA_OT_lichtfeld_export(bpy.types.Operator, ExportHelper):
                     "focal_length_mm": cam.data.lens,
                     "position": [pos.x, pos.y, pos.z],
                     "rotation": [rot.w, rot.x, rot.y, rot.z],
-                    "time": (f - scene.frame_start) / fps
+                    "time": (f - frame_start) / fps
                 })
         finally:
             scene.frame_set(orig_frame)
@@ -83,7 +112,8 @@ class LFS_CameraProps(bpy.types.PropertyGroup):
     up_axis: EnumProperty(
         name="Up Axis",
         items=[('PLUS_Y', "+Y Up", ""), ('MINUS_Y', "-Y Up", "")],
-        default='PLUS_Y'
+        default='PLUS_Y',
+        update=update_up_axis
     )
 
     pitch_off: EnumProperty(
@@ -99,7 +129,7 @@ class LFS_CameraProps(bpy.types.PropertyGroup):
     roll_off: EnumProperty(
         name="Roll (Y)",
         items=[('0','0°',''),('90','90°',''),('180','180°',''),('270','270°','')],
-        default='180'
+        default='0'
     )
     
     easing: EnumProperty(
